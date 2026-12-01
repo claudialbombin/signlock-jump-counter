@@ -13,6 +13,7 @@ Labs/
 # Tracker reference videos (too large for git; keep them on a shared drive)
 pasos/tracker/videos_referencia/*.mp4
 pasos/tracker/videos_referencia/*.avi
+pasos/tracker/videos_referencia/*_timestamps.csv
 
 # Generated plots / CSVs
 pasos/tracker/results/
