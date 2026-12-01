@@ -31,6 +31,7 @@ Este fichero ampliado con las decisiones concretas (zapato, encuadre, criterio d
 - **Salto válido**: el zapato derecho sube más de `H_MIN` píxeles sobre el suelo y vuelve a bajar. Se cuenta al volver a bajar.
   - Con pies juntos o a la pata coja (pie derecho) cuenta 1 por salto.
   - Saltando alterno cuenta las veces que se levanta el pie derecho.
+  - **Tiempo mínimo entre saltos: `MIN_INTERVAL = 0.25` s.** Si el pie vuelve a subir y bajar antes de 0,25 s desde el último salto contado, no cuenta (es un rebote o temblor al aterrizar). Una persona no salta más de 3-4 veces por segundo.
 - **No cuenta**: estar quieta, andar delante de la cámara, agacharse junto a la cámara (inicio y final de los vídeos de prueba).
 
 ## Medidas (vídeos `prueba_06` a `prueba_09`)
