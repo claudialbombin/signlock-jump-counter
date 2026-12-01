@@ -22,3 +22,24 @@ Nada técnico; es el punto de partida, igual que el Paso 1 del bloque de segurid
 
 ## Entregable del paso
 Este fichero ampliado con las decisiones concretas (zapato, encuadre, criterio de salto) + los 2-3 vídeos de prueba guardados en `pasos/tracker/videos_referencia/`.
+
+## Decisiones tomadas
+
+- **Zapato**: zapatillas **azul claro** (no negras, como se pensaba al principio). El azul tiene un tono (Hue) claro, así que se puede seguir igual que en el Lab 5 (histograma de Hue + `meanShift`). Rango HSV inicial: `(95, 60, 80)` – `(125, 255, 255)`.
+- **Qué se sigue**: **solo el zapato derecho**, con una única caja (un `meanShift` + un `KalmanFilter`, como en el Lab 5). Seguir los dos pies queda como futuro desarrollo.
+- **Encuadre**: cámara fija en el suelo, a unos 2-3 m, viendo de frente las piernas. El jersey azul marino también sale en la máscara azul, así que se ignora la parte de arriba de la imagen (por encima del 45 % de la altura).
+- **Salto válido**: el zapato derecho sube más de `H_MIN` píxeles sobre el suelo y vuelve a bajar. Se cuenta al volver a bajar.
+  - Con pies juntos o a la pata coja (pie derecho) cuenta 1 por salto.
+  - Saltando alterno cuenta las veces que se levanta el pie derecho.
+- **No cuenta**: estar quieta, andar delante de la cámara, agacharse junto a la cámara (inicio y final de los vídeos de prueba).
+
+## Medidas (vídeos `prueba_06` a `prueba_09`)
+
+Medido automáticamente con la máscara azul (borde inferior del zapato derecho en cada frame):
+
+- Altura del zapato en la imagen: **26-38 px** (la cámara está lejos, el zapato es pequeño).
+- Saltos más pequeños (alterno, `prueba_07`): **~45-55 px** de subida. Saltos normales: **80-250 px**.
+- Temblor de la detección con el pie quieto: **~10-15 px**.
+- El nivel del suelo **cambia** dentro de un mismo vídeo (entre 20 y 80 px) porque la persona se acerca o se aleja de la cámara. Por eso el suelo no puede ser un valor fijo: se tomará como el punto más bajo del zapato en el último segundo.
+
+**`H_MIN` provisional = 35 px** (por encima del temblor y por debajo del salto más pequeño). Confirmar con `measure_tool` en los vídeos nuevos.
