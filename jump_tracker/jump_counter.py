@@ -264,6 +264,98 @@ def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
     cv2.destroyAllWindows()
     return signal
 
+def is_jump(center: float, neighbours: np.array, left: np.array, right: np.array, threshold: float) -> bool:
+    """
+    Returns True if a frame is the top of a jump, the center value must be a maximum of its neighbours and stand out more than a threshold.
+    Args:
+        center (float): Height of the shoe in this frame (px).
+        neighbours (np.array): Heights of the frames around it (+-MIN_INTERVAL).
+        left (np.array): Heights of the frames before it (MAX_AIR seconds).
+        right (np.array): Heights of the frames after it (MAX_AIR seconds).
+        threshold (float): Minimum rise and fall of a jump (px).
+    Returns:
+        bool: True if it is the top of a jump, False otherwise.
+    """
+    # Maximum: the shoe is higher than in all the neighbouring frames
+    is_maximum = np.all(center >= neighbours)
+    # It stands out: the shoe went up AND came down more than the threshold
+    went_up = center - np.min(left) > threshold
+    came_down = center - np.min(right) > threshold
+    return bool(is_maximum and went_up and came_down)
+
+
+def count_jumps(signal: dict) -> tuple:
+    """
+    Counts the jumps of the tracking signal of track_shoe(): every frame that is_jump() says is the top of a jump
+    Args:
+        signal (dict): Output of track_shoe() ('t', 'bottom', 'lost', 'shoe_h').
+    Returns:
+        tuple: A tuple containing:
+            - count (int): Number of jumps.
+            - heights (np.ndarray): Height of the sole over its lowest position (px).
+            - jump_times (list): Time of every counted jump (s).
+    """
+    t = np.array(signal["t"])
+    bottom = np.array(signal["bottom"], dtype=float)
+    lost = np.array(signal["lost"])
+    seen = ~lost
+
+    # Height of the sole: the y of the image grows downwards, so the lowest
+    # position of the shoe is the largest y
+    heights = bottom[seen].max() - bottom
+    threshold = config.H_MIN * signal["shoe_h"]        # H_MIN in pixels
+
+    count = 0
+    t_last = -10.0          # time of the last counted jump
+    jump_times = []
+    for i in range(len(t)):
+        if lost[i]:
+            continue        # the shoe was not seen in this frame
+        # Frames around this one (only the ones where the shoe was seen)
+        neighbours = heights[(np.abs(t - t[i]) <= config.MIN_INTERVAL) & seen]
+        left = heights[(t >= t[i] - config.MAX_AIR) & (t <= t[i]) & seen]
+        right = heights[(t >= t[i]) & (t <= t[i] + config.MAX_AIR) & seen]
+
+        # A flat top can give two equal maxima: count it only once
+        if is_jump(heights[i], neighbours, left, right, threshold) and t[i] - t_last >= config.MIN_INTERVAL:
+            count += 1
+            t_last = t[i]
+            jump_times.append(t[i])
+
+    return count, heights, jump_times
+
+
+def plot_jumps(signal: dict, heights: np.array, jump_times: list, name: str) -> None:
+    """
+    Saves a plot of the height of the shoe and the counted jumps (figure for the report).
+    Args:
+        signal (dict): Output of track_shoe().
+        heights (np.ndarray): Height over the ground of every frame (px).
+        jump_times (list): Time of every counted jump (s).
+        name (str): Name used in the title and in the file name.
+    """
+    t = np.array(signal["t"])
+    plt.figure(figsize=(12, 4))
+    plt.plot(t, heights, label="Altura del zapato sobre el suelo (px)")
+    plt.axhline(config.H_MIN * signal["shoe_h"], color="r", linestyle="--", label="H_MIN")
+    for i, tj in enumerate(jump_times):
+        plt.axvline(tj, color="g", alpha=0.4, label="Salto contado" if i == 0 else None)
+    plt.xlabel("t (s)")
+    plt.ylabel("altura (px)")
+    plt.title(f"{name}: {len(jump_times)} saltos")
+    plt.legend(loc="upper right")
+    plt.grid(True)
+    plt.tight_layout()
+
+    folder = os.path.join(config.PROJECT_ROOT, "pasos", "tracker", "figuras")
+    if not os.path.exists(folder):
+        os.makedirs(folder)
+    path = os.path.join(folder, f"saltos_{name}.png")
+    plt.savefig(path, dpi=120)
+    plt.close()
+    print(f"Plot saved in {path}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Jump counter: blue shoe mask and tracker")
     parser.add_argument("--video", help="video file (default: live camera)")
@@ -278,3 +370,7 @@ if __name__ == "__main__":
     else:
         signal = track_shoe(args.video)
         print(f"{len(signal['t'])} frames, lost in {sum(signal['lost'])}, shoe box height {signal['shoe_h']} px")
+        count, heights, jump_times = count_jumps(signal)
+        print(f"JUMPS: {count}")
+        name = os.path.splitext(os.path.basename(args.video))[0] if args.video else "directo"
+        plot_jumps(signal, heights, jump_times, name)

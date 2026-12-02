@@ -43,8 +43,10 @@ SEARCH_TOP = 0.45
 #     h_min_px = H_MIN * height of the shoe box
 # Measured on normal_01, lento_01 and pausa_01: fast, low jumps (normal_01)
 # rise only 0.7-1.0 shoe heights, the noise of a still foot is 0.1-0.2.
-# Provisional value, tuned in phase 4 against conteo_real.md.
-H_MIN = 0.6
+# Tested in phase 4 on lento_01, normal_01 and pausa_01: with 0.6 some
+# bounces were counted and some fast jumps were missed; 0.8 counts all of
+# them (18/18, 21/21 and 2/2 after selecting the shoe).
+H_MIN = 0.8
 
 # Minimum time between two counted jumps (s). A person cannot jump more
 # than 3-4 times per second, so a faster "jump" is a bounce or noise.
