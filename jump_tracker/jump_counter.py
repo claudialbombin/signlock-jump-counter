@@ -2,11 +2,8 @@
 Jump counter of the proposed system: segments the blue shoes,
 tracks the right shoe (meanShift + Kalman) and counts the jumps.
 
-Phase 2: segment_blue() + a preview to check the mask on the videos.
-
-    python -m jump_tracker.jump_counter --video pasos/tracker/videos_referencia/lento_01.mp4
 """
-
+import time
 import argparse
 import os
 import cv2
@@ -167,6 +164,57 @@ def select_shoe(source: VideoSource, mog2: cv2.BackgroundSubtractorMOG2) -> tupl
             return None, None
 
 
+def check_jump(signal: dict, i: int) -> bool:
+    """
+    Checks with is_jump() if frame i of the signal is the top of a jump. It needs the frames up to MAX_AIR seconds after frame i (to see the
+    foot coming down), so live it is called with a delay of MAX_AIR.
+    Args:
+        signal (dict): Signal of track_shoe() so far ('t', 'bottom', 'lost', 'shoe_h').
+        i (int): Index of the frame to check.
+    Returns:
+        bool: True if frame i is the top of a jump.
+    """
+    t = np.array(signal["t"])
+    lost = np.array(signal["lost"])
+    if lost[i]:
+        return False                                   # the shoe was not seen
+    seen = ~lost                                       # ~ inverts every value of the array
+    # Height of the sole: the y of the image grows downwards, so -y grows
+    # upwards. Only differences of heights are used, so no ground is needed
+    heights = -np.array(signal["bottom"], dtype=float)
+    threshold = config.H_MIN * signal["shoe_h"]        # H_MIN in pixels
+
+    neighbours = heights[(np.abs(t - t[i]) <= config.MIN_INTERVAL) & seen]
+    left = heights[(t >= t[i] - config.MAX_AIR) & (t <= t[i]) & seen]
+    right = heights[(t >= t[i]) & (t <= t[i] + config.MAX_AIR) & seen]
+    return is_jump(heights[i], neighbours, left, right, threshold)
+
+
+def draw_info(view: np.array, box: tuple, lost: bool, count: int, fps: float) -> np.array:
+    """
+    Draws the shoe box, the number of jumps and the FPS on the frame, with cv2.rectangle and cv2.putText.
+    Args:
+        view (np.ndarray): Frame to draw on (it is modified).
+        box (tuple): (x, y, w, h) of the shoe.
+        lost (bool): The shoe is not seen (the box is drawn in red).
+        count (int): Jumps counted so far.
+        fps (float): Frames per second of the loop.
+    Returns:
+        np.ndarray: The frame with the drawings.
+    """
+    x, y, w, h = box
+    colour = (0, 0, 255) if lost else (0, 255, 0)          # red when lost
+    cv2.rectangle(view, (x, y), (x + w, y + h), colour, 2)
+    cv2.putText(view, f"SALTOS: {count}", (20, 60), cv2.FONT_HERSHEY_SIMPLEX,
+                1.8, (0, 255, 0), 4)
+    cv2.putText(view, f"{fps:.1f} FPS", (20, 110), cv2.FONT_HERSHEY_SIMPLEX,
+                1.0, (0, 255, 255), 2)
+    if lost:
+        cv2.putText(view, "zapato no detectado", (20, 150), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.8, (0, 0, 255), 2)
+    return view
+
+
 def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
     """
     Tracks the right shoe with mean shift on the pixels that are blue AND moving (MOG2), plus a Kalman filter.
@@ -179,7 +227,7 @@ def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
     Returns:
         dict: Signal of the tracking, one value per frame: 't' (s), 'bottom' (y of the sole, px), 'lost' (bool), and 'shoe_h' (height of the box, px).
     """
-    signal = {"t": [], "bottom": [], "lost": [], "shoe_h": 0}
+    signal = {"t": [], "bottom": [], "lost": [], "shoe_h": 0, "count": 0, "jump_times": []}
     # Parameters: history, varThreshold, detectShadows
     mog2 = cv2.createBackgroundSubtractorMOG2(500, 20, True)
     with VideoSource(videopath) as source:
@@ -209,6 +257,11 @@ def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
         term_crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 1)
         wait_time = 1 if source.is_live else int(1000 / source.frame_rate)
 
+        next_check = 0            # next frame to check for a jump
+        t_last = -10.0            # time of the last counted jump
+        # FPS measured once per second, as in video_source.preview()
+        fps, frames_count, last_print = 0.0, 0, time.perf_counter()
+        
         while True:
             frame, t = source.read()
             if frame is None:
@@ -253,14 +306,38 @@ def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
             signal["bottom"].append(y + h)
             signal["lost"].append(lost)
 
+            # 4. Count the jumps: a frame can only be checked when MAX_AIR
+            # seconds have passed after it (to see the foot coming down)
+            while next_check < len(signal["t"]) and signal["t"][next_check] <= t - config.MAX_AIR:
+                t_check = signal["t"][next_check]
+                if check_jump(signal, next_check) and t_check - t_last >= config.MIN_INTERVAL:
+                    signal["count"] += 1
+                    signal["jump_times"].append(t_check)
+                    t_last = t_check
+                next_check += 1
+
+            # FPS of the whole loop
+            frames_count += 1
+            now = time.perf_counter()
+            if now - last_print >= 1.0:
+                fps = frames_count / (now - last_print)
+                frames_count, last_print = 0, now
+
             if show:
-                view = frame.copy()
-                colour = (0, 0, 255) if lost else (0, 255, 0)      # red when lost
-                cv2.rectangle(view, (x, y), (x + w, y + h), colour, 2)
+                view = draw_info(frame.copy(), (x, y, w, h), lost, signal["count"], fps)
                 cv2.circle(view, (int(prediction[0][0]), int(prediction[1][0])), 5, (255, 0, 0), -1)
                 cv2.imshow("Frame", view)
                 if cv2.waitKey(wait_time) & 0xFF == ord("q"):
                     break
+
+        # The last MAX_AIR seconds were not checked yet
+        while next_check < len(signal["t"]):
+            t_check = signal["t"][next_check]
+            if check_jump(signal, next_check) and t_check - t_last >= config.MIN_INTERVAL:
+                signal["count"] += 1
+                signal["jump_times"].append(t_check)
+                t_last = t_check
+            next_check += 1
     cv2.destroyAllWindows()
     return signal
 
@@ -298,7 +375,7 @@ def count_jumps(signal: dict) -> tuple:
     t = np.array(signal["t"])
     bottom = np.array(signal["bottom"], dtype=float)
     lost = np.array(signal["lost"])
-    seen = ~lost
+    seen = ~lost  # arrays
 
     # Height of the sole: the y of the image grows downwards, so the lowest
     # position of the shoe is the largest y
@@ -371,6 +448,6 @@ if __name__ == "__main__":
         signal = track_shoe(args.video)
         print(f"{len(signal['t'])} frames, lost in {sum(signal['lost'])}, shoe box height {signal['shoe_h']} px")
         count, heights, jump_times = count_jumps(signal)
-        print(f"JUMPS: {count}")
+        print(f"JUMPS: {signal['count']} (live), {count} (count_jumps)")
         name = os.path.splitext(os.path.basename(args.video))[0] if args.video else "directo"
         plot_jumps(signal, heights, jump_times, name)
