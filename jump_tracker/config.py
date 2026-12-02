@@ -54,3 +54,8 @@ MIN_INTERVAL = 0.25
 # less than half a second; if the foot stays up longer, the person moved
 # the foot or changed place (pausa_01, 12-13 s) and it is not counted.
 MAX_AIR = 0.6
+
+# Background subtraction (MOG2, Lab 5 B)
+# Minimum number of moving blue pixels to say the shoe is visible.
+# Fewer: the shoe is hidden (trousers) or still (MOG2 made it background)
+MIN_PIXELS = 100

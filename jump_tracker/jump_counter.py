@@ -8,10 +8,10 @@ Phase 2: segment_blue() + a preview to check the mask on the videos.
 """
 
 import argparse
-
+import os
 import cv2
+import matplotlib.pyplot as plt
 import numpy as np
-
 from jump_tracker import config
 from jump_tracker.video_source import VideoSource
 
@@ -21,13 +21,11 @@ OPEN_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 CLOSE_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
 
 
-def segment_blue(frame):
+def segment_blue(frame: np.array) -> np.array:
     """
     Segments the blue shoes of a frame.
-
     Args:
         frame (np.ndarray): BGR frame.
-
     Returns:
         np.ndarray: Binary mask (0 / 255), 255 where the shoes are.
     """
@@ -45,12 +43,11 @@ def segment_blue(frame):
     return mask
 
 
-def preview_mask(videopath=None):
+def preview_mask(videopath=None) -> None:
     """
     Shows each frame next to its mask.
-
     Args:
-        videopath (str): Path to the video file. None -> live camera.
+        videopath (str): Path to the video file. None: live camera.
     """
     with VideoSource(videopath) as source:
         wait_time = 1 if source.is_live else int(1000 / source.frame_rate)
@@ -75,16 +72,12 @@ def preview_mask(videopath=None):
                 break
     cv2.destroyAllWindows()
 
-import os                       # add this line with the other imports at the top
-import matplotlib.pyplot as plt  # add this line with the other imports at the top
 
-
-def save_segmentation_figure(videopath, frame_index):
+def save_segmentation_figure(videopath: str, frame_index: int) -> None:
     """
     Saves the sequence of transformations of segment_blue() for one frame
     (figure for the report). The steps are the same as in segment_blue(),
     repeated here to keep each intermediate image.
-
     Args:
         videopath (str): Path to the video file.
         frame_index (int): Frame to use (one where the shoes are clearly visible).
@@ -125,12 +118,163 @@ def save_segmentation_figure(videopath, frame_index):
     print(f"Figure saved in {path}")
 
 
+def create_kalman(cx: float, cy: float) -> cv2.KalmanFilter:
+    """
+    Kalman filter: state [x, y, vx, vy], measurement [x, y], constant velocity model.
+    Args:
+        cx, cy (float): Initial centre of the shoe.
+    Returns:
+        cv2.KalmanFilter: Initialised filter.
+    """
+    kf = cv2.KalmanFilter(4, 2)
+    kf.measurementMatrix = np.array([[1, 0, 0, 0],
+                                     [0, 1, 0, 0]], np.float32)
+    kf.transitionMatrix = np.array([[1, 0, 1, 0],
+                                    [0, 1, 0, 1],
+                                    [0, 0, 1, 0],
+                                    [0, 0, 0, 1]], np.float32)
+    kf.processNoiseCov = np.eye(4, dtype=np.float32) * 0.03
+    kf.statePost = np.array([[cx], [cy], [0], [0]], np.float32)
+    kf.errorCovPost = np.eye(4, dtype=np.float32)
+    return kf
+
+
+def select_shoe(source: VideoSource, mog2: cv2.BackgroundSubtractorMOG2) -> tuple:
+    """
+    Lets the user box the right shoe: frames are shown one by one, n = next frame, s = select the shoe on this frame.
+    MOG2 learns the background with every frame shown.
+    Args:
+        source (VideoSource): Open source (video file or live camera).
+        mog2 (cv2.BackgroundSubtractorMOG2): Background subtractor.
+    Returns:
+        tuple: A tuple containing:
+            - frame (np.ndarray): Frame where the shoe was selected (None if cancelled).
+            - box (tuple): (x, y, w, h) of the shoe (None if cancelled).
+    """
+    while True:
+        frame, t = source.read()
+        if frame is None:
+            return None, None
+        mog2.apply(frame)
+        cv2.imshow("Frame", frame)
+        # Video: wait for a key on every frame. Live: keep the image moving
+        key = cv2.waitKey(1 if source.is_live else 0) & 0xFF
+        if key == ord("s"):
+            box = cv2.selectROI("Frame", frame, False)
+            if box[2] > 0 and box[3] > 0:
+                return frame, tuple(int(v) for v in box)
+        elif key == ord("q"):
+            return None, None
+
+
+def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
+    """
+    Tracks the right shoe with mean shift on the pixels that are blue AND moving (MOG2), plus a Kalman filter.
+    If the window ends up on the left foot (or empty), it is moved to the right half of the moving blue pixels: the image is mirrored, so the
+    right foot is on the right.
+    Args:
+        videopath (str): Path to the video file. None: live camera.
+        show (bool): Show the tracking while it runs.
+        box (tuple): (x, y, w, h) of the shoe on the first frame. None: the user selects it with n / s + selectROI.
+    Returns:
+        dict: Signal of the tracking, one value per frame: 't' (s), 'bottom' (y of the sole, px), 'lost' (bool), and 'shoe_h' (height of the box, px).
+    """
+    signal = {"t": [], "bottom": [], "lost": [], "shoe_h": 0}
+    # Parameters: history, varThreshold, detectShadows
+    mog2 = cv2.createBackgroundSubtractorMOG2(500, 20, True)
+    with VideoSource(videopath) as source:
+        # 1. Select the shoe
+        if box is None:
+            frame, box = select_shoe(source, mog2)
+            if box is None:
+                print("No shoe selected")
+                cv2.destroyAllWindows()
+                return signal
+        else:
+            frame, t = source.read()
+            mog2.apply(frame)
+        x, y, w, h = box
+        track_window = box
+        signal["shoe_h"] = h
+
+        # 2. Hue histogram of the selected shoe, only with its blue pixels
+        mask = segment_blue(frame)
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        crop_hist = cv2.calcHist([hsv[y:y + h, x:x + w]], [0], mask[y:y + h, x:x + w],
+                                 [180], [0, 180])
+        cv2.normalize(crop_hist, crop_hist, 0, 255, cv2.NORM_MINMAX)
+
+        # 3. Kalman filter
+        kf = create_kalman(x + w / 2, y + h)
+        term_crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 1)
+        wait_time = 1 if source.is_live else int(1000 / source.frame_rate)
+
+        while True:
+            frame, t = source.read()
+            if frame is None:
+                break
+
+            # Blue pixels that move: blue things of the background (cushion,
+            # rug) never move, so MOG2 removes them
+            motion = mog2.apply(frame)
+            blue = segment_blue(frame)
+            shoes = cv2.bitwise_and(blue, blue, mask=motion)
+
+            # Back projection of the histogr, only on those pixels
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+            img_bproject = cv2.calcBackProject([hsv], [0], crop_hist, [0, 180], 1)
+            img_bproject = cv2.bitwise_and(img_bproject, img_bproject, mask=shoes)
+
+            # Coordinates of the moving blue pixels
+            ys, xs = np.nonzero(shoes)
+            # Too few: the shoe is hidden or still then keep the last position
+            lost = len(xs) < config.MIN_PIXELS
+            if not lost:
+                # The right foot is to the right of the median of those pixels.
+                # If the window is on the left foot, or empty (the shoe moved
+                # too fast), move it to the right foot before mean shift
+                median_x = np.median(xs)
+                right = xs >= median_x
+                empty = np.count_nonzero(shoes[y:y + h, x:x + w]) < 0.2 * w * h
+                if x + w / 2 < median_x or empty:
+                    cx = xs[right].mean()
+                    bottom = ys[right].max()             # sole = lowest pixel
+                    track_window = (int(cx - w / 2), int(bottom - h), w, h)
+                # Mean shift moves the window to where the shoe is
+                ret, track_window = cv2.meanShift(img_bproject, track_window, term_crit)
+                x, y, w, h = track_window
+
+            # Kalman: predict, and correct only with a real measurement
+            prediction = kf.predict()
+            if not lost:
+                kf.correct(np.array([[x + w / 2], [y + h]], np.float32))
+
+            signal["t"].append(t)
+            signal["bottom"].append(y + h)
+            signal["lost"].append(lost)
+
+            if show:
+                view = frame.copy()
+                colour = (0, 0, 255) if lost else (0, 255, 0)      # red when lost
+                cv2.rectangle(view, (x, y), (x + w, y + h), colour, 2)
+                cv2.circle(view, (int(prediction[0][0]), int(prediction[1][0])), 5, (255, 0, 0), -1)
+                cv2.imshow("Frame", view)
+                if cv2.waitKey(wait_time) & 0xFF == ord("q"):
+                    break
+    cv2.destroyAllWindows()
+    return signal
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Preview of the blue shoe mask (phase 2)")
+    parser = argparse.ArgumentParser(description="Jump counter: blue shoe mask and tracker")
     parser.add_argument("--video", help="video file (default: live camera)")
-    parser.add_argument("--figure", type=int, metavar="FRAME", help="save the segmentation figure of this frame instead of the preview")
+    parser.add_argument("--figure", type=int, metavar="FRAME",
+                        help="save the segmentation figure of this frame")
+    parser.add_argument("--mask", action="store_true", help="only show the blue mask (phase 2)")
     args = parser.parse_args()
     if args.figure is not None:
         save_segmentation_figure(args.video, args.figure)
-    else:
+    elif args.mask:
         preview_mask(args.video)
+    else:
+        signal = track_shoe(args.video)
+        print(f"{len(signal['t'])} frames, lost in {sum(signal['lost'])}, shoe box height {signal['shoe_h']} px")
