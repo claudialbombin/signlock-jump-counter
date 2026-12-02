@@ -215,7 +215,7 @@ def draw_info(view: np.array, box: tuple, lost: bool, count: int, fps: float) ->
     return view
 
 
-def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
+def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False) -> dict:
     """
     Tracks the right shoe with mean shift on the pixels that are blue AND moving (MOG2), plus a Kalman filter.
     If the window ends up on the left foot (or empty), it is moved to the right half of the moving blue pixels: the image is mirrored, so the
@@ -224,6 +224,7 @@ def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
         videopath (str): Path to the video file. None: live camera.
         show (bool): Show the tracking while it runs.
         box (tuple): (x, y, w, h) of the shoe on the first frame. None: the user selects it with n / s + selectROI.
+        save (bool): Save the video with the drawings in results/output_videos (as in Lab 5 B.4).
     Returns:
         dict: Signal of the tracking, one value per frame: 't' (s), 'bottom' (y of the sole, px), 'lost' (bool), and 'shoe_h' (height of the box, px).
     """
@@ -256,6 +257,19 @@ def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
         kf = create_kalman(x + w / 2, y + h)
         term_crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 1)
         wait_time = 1 if source.is_live else int(1000 / source.frame_rate)
+
+        # 4. VideoWriter to save the result, as in Lab 5 (B.4)
+        out = None
+        if save:
+            folder_path = os.path.join(config.RESULTS_DIR, "output_videos")
+            if not os.path.exists(folder_path):
+                os.makedirs(folder_path)
+            name = os.path.splitext(os.path.basename(videopath))[0] if videopath else "directo"
+            videoname = os.path.join(folder_path, f"{name}_saltos.mp4")
+            fourcc = cv2.VideoWriter_fourcc(*"mp4v")                  # codec
+            frame_rate = 30.0 if source.is_live else source.frame_rate  # live: webcam rate
+            frame_size = (source.frame_width, source.frame_height)    # size of the frames
+            out = cv2.VideoWriter(videoname, fourcc, frame_rate, frame_size)
 
         next_check = 0            # next frame to check for a jump
         t_last = -10.0            # time of the last counted jump
@@ -323,12 +337,15 @@ def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
                 fps = frames_count / (now - last_print)
                 frames_count, last_print = 0, now
 
-            if show:
+            if show or save:
                 view = draw_info(frame.copy(), (x, y, w, h), lost, signal["count"], fps)
                 cv2.circle(view, (int(prediction[0][0]), int(prediction[1][0])), 5, (255, 0, 0), -1)
-                cv2.imshow("Frame", view)
-                if cv2.waitKey(wait_time) & 0xFF == ord("q"):
-                    break
+                if save:
+                    out.write(view)                     # save the frame with the drawings
+                if show:
+                    cv2.imshow("Frame", view)
+                    if cv2.waitKey(wait_time) & 0xFF == ord("q"):
+                        break
 
         # The last MAX_AIR seconds were not checked yet
         while next_check < len(signal["t"]):
@@ -338,6 +355,10 @@ def track_shoe(videopath=None, show: bool = True, box=None) -> dict:
                 signal["jump_times"].append(t_check)
                 t_last = t_check
             next_check += 1
+
+        if out is not None:
+            out.release()
+            print(f"Video saved in {videoname}")
     cv2.destroyAllWindows()
     return signal
 
@@ -439,13 +460,14 @@ if __name__ == "__main__":
     parser.add_argument("--figure", type=int, metavar="FRAME",
                         help="save the segmentation figure of this frame")
     parser.add_argument("--mask", action="store_true", help="only show the blue mask (phase 2)")
+    parser.add_argument("--save", action="store_true", help="save the video with the jumps and FPS")
     args = parser.parse_args()
     if args.figure is not None:
         save_segmentation_figure(args.video, args.figure)
     elif args.mask:
         preview_mask(args.video)
     else:
-        signal = track_shoe(args.video)
+        signal = track_shoe(args.video, save=args.save)
         print(f"{len(signal['t'])} frames, lost in {sum(signal['lost'])}, shoe box height {signal['shoe_h']} px")
         count, heights, jump_times = count_jumps(signal)
         print(f"JUMPS: {signal['count']} (live), {count} (count_jumps)")
