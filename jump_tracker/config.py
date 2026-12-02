@@ -25,9 +25,11 @@ RESULTS_DIR = os.path.join(PROJECT_ROOT, "pasos", "tracker", "results")
 # Thresholds (measured on the reference videos, see pasos/tracker/01)
 # ---------------------------------------------------------------------------
 
-# Blue shoe segmentation (HSV, as in Lab 1). First values, measured on
-# prueba_06; they are tuned with get_hsv_color_ranges() in phase 2.
-HSV_LOWER = (95, 60, 80)
+# Blue shoe segmentation (HSV, as in Lab 1). Tuned with hsv_ranges.py
+# (get_hsv_color_ranges of Lab 1) on prueba_06, normal_01, lento_01 and
+# pausa_01. The shoes are light blue (low saturation), so S starts at 30:
+# with 60 they had holes, and white trousers, wall and floor have S ~0.
+HSV_LOWER = (95, 30, 80)
 HSV_UPPER = (125, 255, 255)
 
 # The blue jumper also appears in the mask, so the top part of the frame
