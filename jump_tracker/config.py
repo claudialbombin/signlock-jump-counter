@@ -7,7 +7,6 @@ NOT repeated here: video_source.py uses the defaults of lse_auth's Camera.
 """
 
 import os
-import sys
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -23,18 +22,33 @@ VIDEOS_DIR = os.path.join(PROJECT_ROOT, "pasos", "tracker", "videos_referencia")
 RESULTS_DIR = os.path.join(PROJECT_ROOT, "pasos", "tracker", "results")
 
 # ---------------------------------------------------------------------------
-# Thresholds (filled in later, measured on the reference videos)
+# Thresholds (measured on the reference videos, see pasos/tracker/01)
 # ---------------------------------------------------------------------------
 
-# Step 3 - black shoe segmentation (HSV)
-# V_MAX = ...            # pixels darker than this can be the shoe
+# Blue shoe segmentation (HSV, as in Lab 1). First values, measured on
+# prueba_06; they are tuned with get_hsv_color_ranges() in phase 2.
+HSV_LOWER = (95, 60, 80)
+HSV_UPPER = (125, 255, 255)
 
-# Step 4 - shoe blob filtering
-# MIN_AREA = ...         # px, smaller blobs are noise
-# MAX_AREA = ...         # px, bigger blobs are shadows / furniture
+# The blue jumper also appears in the mask, so the top part of the frame
+# is ignored: rows above SEARCH_TOP * height are set to 0.
+SEARCH_TOP = 0.45
 
-# Step 6 - tracking
-# LOST_FRAMES = ...      # frames without detection before state = LOST
+# Jump counting.
+# H_MIN is measured in SHOE HEIGHTS, not in pixels: the number of pixels
+# of a jump changes with the distance to the camera, but the jump compared
+# with the size of the shoe does not. In pixels, for each frame:
+#     h_min_px = H_MIN * height of the shoe box
+# Measured on normal_01, lento_01 and pausa_01: fast, low jumps (normal_01)
+# rise only 0.7-1.0 shoe heights, the noise of a still foot is 0.1-0.2.
+# Provisional value, tuned in phase 4 against conteo_real.md.
+H_MIN = 0.6
 
-# Step 10 - jump counting
-# MIN_INTERVAL = ...     # s, minimum time between two jumps
+# Minimum time between two counted jumps (s). A person cannot jump more
+# than 3-4 times per second, so a faster "jump" is a bounce or noise.
+MIN_INTERVAL = 0.25
+
+# Maximum time the foot can stay "up" (s). A rope jump is in the air for
+# less than half a second; if the foot stays up longer, the person moved
+# the foot or changed place (pausa_01, 12-13 s) and it is not counted.
+MAX_AIR = 0.6
