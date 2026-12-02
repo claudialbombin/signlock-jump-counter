@@ -75,8 +75,62 @@ def preview_mask(videopath=None):
                 break
     cv2.destroyAllWindows()
 
+import os                       # add this line with the other imports at the top
+import matplotlib.pyplot as plt  # add this line with the other imports at the top
+
+
+def save_segmentation_figure(videopath, frame_index):
+    """
+    Saves the sequence of transformations of segment_blue() for one frame
+    (figure for the report). The steps are the same as in segment_blue(),
+    repeated here to keep each intermediate image.
+
+    Args:
+        videopath (str): Path to the video file.
+        frame_index (int): Frame to use (one where the shoes are clearly visible).
+    """
+    cap = cv2.VideoCapture(videopath)
+    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+    ret, frame = cap.read()
+    cap.release()
+    if not ret:
+        raise RuntimeError(f"Error: the video has no frame {frame_index}")
+
+    # Same steps as segment_blue()
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    mask_range = cv2.inRange(hsv, config.HSV_LOWER, config.HSV_UPPER)
+    mask_band = mask_range.copy()
+    mask_band[:int(config.SEARCH_TOP * frame.shape[0]), :] = 0
+    mask_open = cv2.morphologyEx(mask_band, cv2.MORPH_OPEN, OPEN_KERNEL)
+    mask_final = cv2.morphologyEx(mask_open, cv2.MORPH_CLOSE, CLOSE_KERNEL)
+
+    # One row with the 5 steps (matplotlib shows RGB, OpenCV stores BGR)
+    images = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), hsv, mask_range, mask_band, mask_final]
+    titles = ["Original", "HSV", f"inRange {config.HSV_LOWER}-{config.HSV_UPPER}",
+              f"Sin franja superior ({int(config.SEARCH_TOP * 100)} %)", "Apertura + cierre"]
+    fig, axs = plt.subplots(1, 5, figsize=(20, 3.5))
+    for ax, image, title in zip(axs, images, titles):
+        ax.imshow(image, cmap="gray")
+        ax.set_title(title, fontsize=10)
+        ax.axis("off")
+    plt.tight_layout()
+
+    folder = os.path.join(config.PROJECT_ROOT, "pasos", "tracker", "figuras")
+    if not os.path.exists(folder):
+        os.makedirs(folder)
+    name = os.path.splitext(os.path.basename(videopath))[0]
+    path = os.path.join(folder, f"segmentacion_{name}_{frame_index}.png")
+    plt.savefig(path, dpi=120)
+    plt.close(fig)
+    print(f"Figure saved in {path}")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Preview of the blue shoe mask (phase 2)")
     parser.add_argument("--video", help="video file (default: live camera)")
-    preview_mask(parser.parse_args().video)
+    parser.add_argument("--figure", type=int, metavar="FRAME", help="save the segmentation figure of this frame instead of the preview")
+    args = parser.parse_args()
+    if args.figure is not None:
+        save_segmentation_figure(args.video, args.figure)
+    else:
+        preview_mask(args.video)
