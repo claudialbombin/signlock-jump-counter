@@ -277,7 +277,7 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
         videopath (str): Path to the video file. None: live camera.
         show (bool): Show the tracking while it runs.
         box (tuple): (x, y, w, h) of the shoe on the first frame. None: the user selects it with n / s + selectROI.
-        save (bool): Save the video with the drawings in results/output_videos (as in Lab 5 B.4).
+        save (bool): Save the video with the drawings in results/output_videos.
         auto (bool): Find the shoe automatically (auto_select_shoe) instead of with selectROI.
     Returns:
         dict: Signal of the tracking, one value per frame: 't' (s), 'bottom' (y of the sole, px), 'lost' (bool), and 'shoe_h' (height of the box, px).
@@ -315,7 +315,7 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
         term_crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 1)
         wait_time = 1 if source.is_live else int(1000 / source.frame_rate)
 
-        # 4. VideoWriter to save the result, as in Lab 5 (B.4)
+        # 4. VideoWriter to save the result
         out = None
         if save:
             folder_path = os.path.join(config.RESULTS_DIR, "output_videos")
