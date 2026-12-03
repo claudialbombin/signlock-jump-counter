@@ -268,7 +268,8 @@ def draw_info(view: np.array, box: tuple, lost: bool, count: int, fps: float) ->
     return view
 
 
-def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, auto: bool = False) -> dict:
+def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, auto: bool = False,
+               grabber=None) -> dict:
     """
     Tracks the right shoe with mean shift on the pixels that are blue AND moving (MOG2), plus a Kalman filter.
     If the window ends up on the left foot (or empty), it is moved to the right half of the moving blue pixels: the image is mirrored, so the
@@ -279,13 +280,14 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
         box (tuple): (x, y, w, h) of the shoe on the first frame. None: the user selects it with n / s + selectROI.
         save (bool): Save the video with the drawings in results/output_videos.
         auto (bool): Find the shoe automatically (auto_select_shoe) instead of with selectROI.
+        grabber (FrameGrabber): Camera reader of main.py (after the LSE unlock). None -> videopath or a new camera.
     Returns:
         dict: Signal of the tracking, one value per frame: 't' (s), 'bottom' (y of the sole, px), 'lost' (bool), and 'shoe_h' (height of the box, px).
     """
     signal = {"t": [], "bottom": [], "lost": [], "shoe_h": 0, "count": 0, "jump_times": []}
     # Parameters: history, varThreshold, detectShadows
     mog2 = cv2.createBackgroundSubtractorMOG2(500, 20, True)
-    with VideoSource(videopath) as source:
+    with VideoSource(videopath, grabber) as source:
         # 1. Select the shoe
         if box is None:
             if auto:
@@ -332,7 +334,8 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
         t_last = -10.0            # time of the last counted jump
         # FPS measured once per second, as in video_source.preview()
         fps, frames_count, last_print = 0.0, 0, time.perf_counter()
-        
+        t_start = None            # time of the first tracked frame (live timer)
+
         while True:
             frame, t = source.read()
             if frame is None:
@@ -361,8 +364,10 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
                 right = xs >= median_x
                 empty = np.count_nonzero(shoes[y:y + h, x:x + w]) < 0.2 * w * h
                 if x + w / 2 < median_x or empty:
-                    cx = xs[right].mean()
-                    bottom = ys[right].max()             # sole = lowest pixel
+                    # Median and 95th percentile instead of mean and max: a few noise
+                    # pixels on the floor (reflections) would pull the window down
+                    cx = np.median(xs[right])
+                    bottom = np.percentile(ys[right], 95)   # sole = lowest pixels
                     track_window = (int(cx - w / 2), int(bottom - h), w, h)
                 # Mean shift moves the window to where the shoe is
                 ret, track_window = cv2.meanShift(img_bproject, track_window, term_crit)
@@ -387,6 +392,13 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
                     t_last = t_check
                 next_check += 1
 
+            # Live timer: stop by itself JUMP_TIME seconds after the shoe was found
+            if t_start is None:
+                t_start = t
+            time_left = config.JUMP_TIME - (t - t_start)
+            if source.is_live and time_left <= 0:
+                break
+
             # FPS of the whole loop
             frames_count += 1
             now = time.perf_counter()
@@ -397,6 +409,9 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
             if show or save:
                 view = draw_info(frame.copy(), (x, y, w, h), lost, signal["count"], fps)
                 cv2.circle(view, (int(prediction[0][0]), int(prediction[1][0])), 5, (255, 0, 0), -1)
+                if source.is_live:
+                    cv2.putText(view, f"TIEMPO: {int(time_left) + 1}", (20, 160),
+                                cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 255), 3)
                 if save:
                     out.write(view)                     # save the frame with the drawings
                 if show:
@@ -412,6 +427,14 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
                 signal["jump_times"].append(t_check)
                 t_last = t_check
             next_check += 1
+
+        # Live: show the final count until a key is pressed
+        if source.is_live and show and frame is not None:
+            view = frame.copy()
+            cv2.putText(view, f"FIN - SALTOS: {signal['count']}", (20, 60),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.8, (0, 255, 0), 4)
+            cv2.imshow("Frame", view)
+            cv2.waitKey(0)
 
         if out is not None:
             out.release()
@@ -430,7 +453,7 @@ def is_jump(center: float, neighbours: np.array, left: np.array, right: np.array
         threshold (float): Minimum rise and fall of a jump (px).
     Returns:
         bool: True if it is the top of a jump, False otherwise.
-    """
+    """ 
     # Maximum: the shoe is higher than in all the neighbouring frames
     is_maximum = np.all(center >= neighbours)
     # It stands out: the shoe went up AND came down more than the threshold

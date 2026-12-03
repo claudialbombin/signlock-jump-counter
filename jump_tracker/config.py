@@ -65,3 +65,7 @@ MIN_PIXELS = 100
 # Automatic shoe selection: seconds MOG2 learns the background before looking for the shoe.
 # Live: also the time to get into place after starting the program (stand still, then jump)
 AUTO_WAIT = 5.0
+
+# Live: seconds of jumping after the shoe is found. Then the count stops by itself,
+# so walking to the camera to finish is not counted as jumps
+JUMP_TIME = 30.0
