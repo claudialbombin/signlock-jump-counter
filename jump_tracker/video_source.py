@@ -10,8 +10,9 @@ Live mode uses the Camera of lse_auth (undistorted + mirrored), since the
 labs only worked with recorded videos. This is the ONLY file of
 jump_tracker that imports lse_auth (step 13).
 
-    live : VideoSource()           -> webcam
-    file : VideoSource("clip.mp4") -> recorded clip (already undistorted)
+    live : VideoSource()                 -> webcam
+    file : VideoSource("clip.mp4")       -> recorded clip (already undistorted)
+    main : VideoSource(grabber=grabber)  -> the FrameGrabber of main.py (camera already open)
 
 read() always returns (frame, t), with t in seconds since the start.
 """
@@ -32,12 +33,19 @@ class VideoSource:
 
     Args:
         videopath (str): Path to the video file. None -> live camera.
+        grabber (FrameGrabber): Camera reader of main.py, shared with the LSE block. None -> open a new camera.
     """
 
-    def __init__(self, videopath=None):
+    def __init__(self, videopath=None, grabber=None):
         self.is_live = videopath is None
+        self.grabber = grabber
 
-        if self.is_live:
+        if grabber is not None:
+            # The camera is already open in main.py: only its frames are read
+            self.frame_width, self.frame_height = grabber.cam.frame_size
+            self.frame_rate = None
+            self.start_time = time.perf_counter()
+        elif self.is_live:
             self.camera = Camera()
             self.frame_width, self.frame_height = self.camera.frame_size
             self.frame_rate = None              # unknown: it is measured live
@@ -68,7 +76,10 @@ class VideoSource:
                 - t (float): Time of the frame in seconds, or None at the end.
         """
         if self.is_live:
-            frame = self.camera.read()
+            if self.grabber is not None:
+                frame = self.grabber.read()
+            else:
+                frame = self.camera.read()
             if frame is None:
                 return None, None
             return frame, time.perf_counter() - self.start_time
@@ -85,6 +96,8 @@ class VideoSource:
 
     def release(self):
         """Frees the camera or the video file."""
+        if self.grabber is not None:
+            return                      # main.py stops its own camera
         if self.is_live:
             self.camera.release()
         else:
