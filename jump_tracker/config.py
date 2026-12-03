@@ -61,3 +61,7 @@ MAX_AIR = 0.6
 # Minimum number of moving blue pixels to say the shoe is visible.
 # Fewer: the shoe is hidden (trousers) or still (MOG2 made it background)
 MIN_PIXELS = 100
+
+# Automatic shoe selection: seconds MOG2 learns the background before looking for the shoe.
+# Live: also the time to get into place after starting the program (stand still, then jump)
+AUTO_WAIT = 5.0

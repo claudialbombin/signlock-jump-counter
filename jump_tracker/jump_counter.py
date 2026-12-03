@@ -164,6 +164,59 @@ def select_shoe(source: VideoSource, mog2: cv2.BackgroundSubtractorMOG2) -> tupl
             return None, None
 
 
+def auto_select_shoe(source: VideoSource, mog2: cv2.BackgroundSubtractorMOG2) -> tuple:
+    """
+    Finds the right shoe without the user. Waits AUTO_WAIT seconds so MOG2 learns the background,
+    then takes the first frame with enough blue AND moving pixels where the right shoe is on the
+    ground (its box is wider than tall).
+    Args:
+        source (VideoSource): Open source (video file or live camera).
+        mog2 (cv2.BackgroundSubtractorMOG2): Background subtractor.
+    Returns:
+        tuple: A tuple containing:
+            - frame (np.ndarray): Frame where the shoe was found (None if cancelled).
+            - box (tuple): (x, y, w, h) of the shoe (None if cancelled).
+    """
+    while True:
+        frame, t = source.read()
+        if frame is None:
+            return None, None
+        motion = mog2.apply(frame)
+
+        # Countdown on screen: time to get into place while MOG2 learns the background
+        view = frame.copy()
+        if t < config.AUTO_WAIT:
+            text = f"Colocate: {int(config.AUTO_WAIT - t) + 1}"
+        else:
+            text = "Salta!"
+        cv2.putText(view, text, (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.8, (0, 255, 255), 3)
+        cv2.imshow("Frame", view)
+        if cv2.waitKey(1) & 0xFF == ord("q"):
+            return None, None
+        if t < config.AUTO_WAIT:
+            continue
+
+        # Blue pixels that move, as in track_shoe
+        blue = segment_blue(frame)
+        shoes = cv2.bitwise_and(blue, blue, mask=motion)
+        ys, xs = np.nonzero(shoes)
+        if len(xs) < config.MIN_PIXELS:
+            continue                      # nobody is moving yet
+
+        # Right foot: pixels right of the median x (the image is mirrored)
+        right = xs >= np.median(xs)
+        # Box of those pixels without the 5 % furthest out on each side: a few noise
+        # pixels of the background (camera light changes) would make it huge
+        x1, x2 = np.percentile(xs[right], [5, 95])
+        y1, y2 = np.percentile(ys[right], [5, 95])
+        x, y = int(x1), int(y1)
+        w, h = int(x2 - x1) + 1, int(y2 - y1) + 1
+        # On the ground a shoe is wider than tall (in the air the camera sees the sole),
+        # and it is small: something walking close to the camera gives a huge box
+        if w > h and w < frame.shape[1] / 8:
+            return frame, (int(x), int(y), int(w), int(h))
+
+
 def check_jump(signal: dict, i: int) -> bool:
     """
     Checks with is_jump() if frame i of the signal is the top of a jump. It needs the frames up to MAX_AIR seconds after frame i (to see the
@@ -215,7 +268,7 @@ def draw_info(view: np.array, box: tuple, lost: bool, count: int, fps: float) ->
     return view
 
 
-def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False) -> dict:
+def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, auto: bool = False) -> dict:
     """
     Tracks the right shoe with mean shift on the pixels that are blue AND moving (MOG2), plus a Kalman filter.
     If the window ends up on the left foot (or empty), it is moved to the right half of the moving blue pixels: the image is mirrored, so the
@@ -225,6 +278,7 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False) 
         show (bool): Show the tracking while it runs.
         box (tuple): (x, y, w, h) of the shoe on the first frame. None: the user selects it with n / s + selectROI.
         save (bool): Save the video with the drawings in results/output_videos (as in Lab 5 B.4).
+        auto (bool): Find the shoe automatically (auto_select_shoe) instead of with selectROI.
     Returns:
         dict: Signal of the tracking, one value per frame: 't' (s), 'bottom' (y of the sole, px), 'lost' (bool), and 'shoe_h' (height of the box, px).
     """
@@ -234,7 +288,10 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False) 
     with VideoSource(videopath) as source:
         # 1. Select the shoe
         if box is None:
-            frame, box = select_shoe(source, mog2)
+            if auto:
+                frame, box = auto_select_shoe(source, mog2)
+            else:
+                frame, box = select_shoe(source, mog2)
             if box is None:
                 print("No shoe selected")
                 cv2.destroyAllWindows()
@@ -461,13 +518,14 @@ if __name__ == "__main__":
                         help="save the segmentation figure of this frame")
     parser.add_argument("--mask", action="store_true", help="only show the blue mask (phase 2)")
     parser.add_argument("--save", action="store_true", help="save the video with the jumps and FPS")
+    parser.add_argument("--auto", action="store_true", help="find the right shoe automatically")
     args = parser.parse_args()
     if args.figure is not None:
         save_segmentation_figure(args.video, args.figure)
     elif args.mask:
         preview_mask(args.video)
     else:
-        signal = track_shoe(args.video, save=args.save)
+        signal = track_shoe(args.video, save=args.save, auto=args.auto)
         print(f"{len(signal['t'])} frames, lost in {sum(signal['lost'])}, shoe box height {signal['shoe_h']} px")
         count, heights, jump_times = count_jumps(signal)
         print(f"JUMPS: {signal['count']} (live), {count} (count_jumps)")
