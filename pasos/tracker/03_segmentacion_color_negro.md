@@ -1,5 +1,7 @@
 # Paso 3 — Segmentación por color (zapato negro)
 
+> **Descartado.** Las zapatillas negras se cambiaron por unas azules: el negro solo se distingue por un V bajo y se confundía con sombras y muebles. La segmentación final es `segment_blue` en `jump_tracker/jump_counter.py` (informe §2.6).
+
 ## Rama
 `feature/rope-jump-counter`
 
