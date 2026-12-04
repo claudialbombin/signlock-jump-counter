@@ -2,7 +2,7 @@
 
 Final project for *Visión por Ordenador I* (iMAT, ICAI 2026/27).
 
-Demo video: https://youtu.be/EOtmeX5OfeE · Report: [`informe/informe.pdf`](informe/informe.pdf)
+Demo video: https://youtu.be/EOtmeX5OfeE · Report: [`informe/informe_VPO.pdf`](informe/informe_VPO.pdf)
 
 The system has two blocks:
 

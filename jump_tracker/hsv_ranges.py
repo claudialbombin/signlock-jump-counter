@@ -25,7 +25,7 @@ def nothing(x): # needed for the trackbar callback, does nothing
     pass
 
 
-def get_hsv_color_ranges(image: np.array):
+def get_hsv_color_ranges(image):
     """
     Shows the image filtered by an HSV range chosen with trackbars.
 

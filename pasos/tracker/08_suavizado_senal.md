@@ -1,5 +1,7 @@
 # Paso 8 — Suavizado de la señal
 
+> **Descartado.** No hizo falta suavizar la señal: el conteo por máximos locales con una subida y bajada mínima `H_MIN` (paso 9, `is_jump`) ya ignora el ruido de 1-2 px.
+
 ## Rama
 `feature/rope-jump-counter`
 

@@ -18,7 +18,7 @@ OPEN_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 CLOSE_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
 
 
-def segment_blue(frame: np.array) -> np.array:
+def segment_blue(frame):
     """
     Segments the blue shoes of a frame.
     Args:
@@ -40,7 +40,7 @@ def segment_blue(frame: np.array) -> np.array:
     return mask
 
 
-def preview_mask(videopath=None) -> None:
+def preview_mask(videopath=None):
     """
     Shows each frame next to its mask.
     Args:
@@ -70,7 +70,7 @@ def preview_mask(videopath=None) -> None:
     cv2.destroyAllWindows()
 
 
-def save_segmentation_figure(videopath: str, frame_index: int) -> None:
+def save_segmentation_figure(videopath, frame_index):
     """
     Saves the sequence of transformations of the tracker for one frame
     (figure for the report): the steps of segment_blue(), then MOG2, the
@@ -130,7 +130,7 @@ def save_segmentation_figure(videopath: str, frame_index: int) -> None:
     print(f"Figure saved in {path}")
 
 
-def create_kalman(cx: float, cy: float) -> cv2.KalmanFilter:
+def create_kalman(cx, cy):
     """
     Kalman filter: state [x, y, vx, vy], measurement [x, y], constant velocity model.
     Args:
@@ -151,7 +151,7 @@ def create_kalman(cx: float, cy: float) -> cv2.KalmanFilter:
     return kf
 
 
-def select_shoe(source: VideoSource, mog2: cv2.BackgroundSubtractorMOG2) -> tuple:
+def select_shoe(source, mog2):
     """
     Lets the user box the right shoe: frames are shown one by one, n = next frame, s = select the shoe on this frame.
     MOG2 learns the background with every frame shown.
@@ -179,7 +179,7 @@ def select_shoe(source: VideoSource, mog2: cv2.BackgroundSubtractorMOG2) -> tupl
             return None, None
 
 
-def auto_select_shoe(source: VideoSource, mog2: cv2.BackgroundSubtractorMOG2) -> tuple:
+def auto_select_shoe(source, mog2):
     """
     Finds the right shoe without the user. Waits AUTO_WAIT seconds so MOG2 learns the background,
     then takes the first frame with enough blue AND moving pixels where the right shoe is on the
@@ -232,7 +232,7 @@ def auto_select_shoe(source: VideoSource, mog2: cv2.BackgroundSubtractorMOG2) ->
             return frame, (int(x), int(y), int(w), int(h))
 
 
-def check_jump(signal: dict, i: int) -> bool:
+def check_jump(signal, i):
     """
     Checks with is_jump() if frame i of the signal is the top of a jump. It needs the frames up to MAX_AIR seconds after frame i (to see the
     foot coming down), so live it is called with a delay of MAX_AIR.
@@ -258,7 +258,7 @@ def check_jump(signal: dict, i: int) -> bool:
     return is_jump(heights[i], neighbours, left, right, threshold)
 
 
-def draw_info(view: np.array, box: tuple, lost: bool, count: int, fps: float) -> np.array:
+def draw_info(view, box, lost, count, fps):
     """
     Draws the shoe box, the number of jumps and the FPS on the frame, with cv2.rectangle and cv2.putText.
     Args:
@@ -283,8 +283,8 @@ def draw_info(view: np.array, box: tuple, lost: bool, count: int, fps: float) ->
     return view
 
 
-def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, auto: bool = False,
-               grabber=None) -> dict:
+def track_shoe(videopath=None, show=True, box=None, save=False, auto=False,
+               grabber=None):
     """
     Tracks the right shoe with mean shift on the pixels that are blue AND moving (MOG2), plus a Kalman filter.
     If the window ends up on the left foot (or empty), it is moved to the right half of the moving blue pixels: the image is mirrored, so the
@@ -297,7 +297,8 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
         auto (bool): Find the shoe automatically (auto_select_shoe) instead of with selectROI.
         grabber (FrameGrabber): Camera reader of main.py (after the LSE unlock). None -> videopath or a new camera.
     Returns:
-        dict: Signal of the tracking, one value per frame: 't' (s), 'bottom' (y of the sole, px), 'lost' (bool), and 'shoe_h' (height of the box, px).
+        dict: Signal of the tracking, one value per frame: 't' (s), 'bottom' (y of the sole, px), 'lost' (bool), plus 'shoe_h' (height of the box, px),
+            'count' (jumps counted live) and 'jump_times' (time of every counted jump, s).
     """
     signal = {"t": [], "bottom": [], "lost": [], "shoe_h": 0, "count": 0, "jump_times": []}
     # Parameters: history, varThreshold, detectShadows
@@ -362,7 +363,7 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
             blue = segment_blue(frame)
             shoes = cv2.bitwise_and(blue, blue, mask=motion)
 
-            # Back projection of the histogr, only on those pixels
+            # Back projection of the histogram, only on those pixels
             hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
             img_bproject = cv2.calcBackProject([hsv], [0], crop_hist, [0, 180], 1)
             img_bproject = cv2.bitwise_and(img_bproject, img_bproject, mask=shoes)
@@ -457,7 +458,7 @@ def track_shoe(videopath=None, show: bool = True, box=None, save: bool = False, 
     cv2.destroyAllWindows()
     return signal
 
-def is_jump(center: float, neighbours: np.array, left: np.array, right: np.array, threshold: float) -> bool:
+def is_jump(center, neighbours, left, right, threshold):
     """
     Returns True if a frame is the top of a jump, the center value must be a maximum of its neighbours and stand out more than a threshold.
     Args:
@@ -477,7 +478,7 @@ def is_jump(center: float, neighbours: np.array, left: np.array, right: np.array
     return bool(is_maximum and went_up and came_down)
 
 
-def count_jumps(signal: dict) -> tuple:
+def count_jumps(signal):
     """
     Counts the jumps of the tracking signal of track_shoe(): every frame that is_jump() says is the top of a jump
     Args:
@@ -518,7 +519,7 @@ def count_jumps(signal: dict) -> tuple:
     return count, heights, jump_times
 
 
-def plot_jumps(signal: dict, heights: np.array, jump_times: list, name: str) -> None:
+def plot_jumps(signal, heights, jump_times, name):
     """
     Saves a plot of the height of the shoe and the counted jumps (figure for the report).
     Args:
@@ -530,7 +531,6 @@ def plot_jumps(signal: dict, heights: np.array, jump_times: list, name: str) -> 
     t = np.array(signal["t"])
     plt.figure(figsize=(12, 4))
     plt.plot(t, heights, label="Altura del zapato sobre el suelo (px)")
-    plt.axhline(config.H_MIN * signal["shoe_h"], color="r", linestyle="--", label="H_MIN")
     for i, tj in enumerate(jump_times):
         plt.axvline(tj, color="g", alpha=0.4, label="Salto contado" if i == 0 else None)
     plt.xlabel("t (s)")
