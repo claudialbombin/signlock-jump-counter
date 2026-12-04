@@ -1,0 +1,290 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage{newtxtext,newtxmath}
+\usepackage[a4paper,top=1.6cm,bottom=1.8cm,left=1.5cm,right=1.5cm]{geometry}
+\usepackage{graphicx,booktabs,amsmath,xcolor,microtype}
+\usepackage{caption,subcaption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec,enumitem}
+\usepackage{placeins}   % \FloatBarrier: las figuras no pasan de ese punto
+
+\captionsetup{font=footnotesize,labelfont=bf,skip=3pt}
+\titleformat{\section}{\normalsize\bfseries\scshape}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\small\bfseries}{\thesubsection.}{0.5em}{}
+\titleformat{\paragraph}[runin]{\small\bfseries}{}{0pt}{}[.]
+\titlespacing*{\section}{0pt}{6pt}{3pt}
+\titlespacing*{\subsection}{0pt}{4pt}{2pt}
+\titlespacing*{\paragraph}{0pt}{2pt}{0.5em}
+\setlist{nosep,leftmargin=1.1em}
+\setlength{\textfloatsep}{8pt}
+\setlength{\floatsep}{6pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{4}
+\setlength{\abovecaptionskip}{3pt}
+\renewcommand{\arraystretch}{1.05}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\title{\vspace{-0.9cm}\textbf{SignLock + Jump Counter:\\ desbloqueo por deletreo en LSE y contador de saltos a la comba}}
+\author{Claudia María López Bombín \quad María Teresa Sangil Terrés\\[1pt]
+\small Visión por Ordenador I --- 3º Ingeniería Matemática e Inteligencia Artificial, ICAI (Universidad Pontificia Comillas)\\
+\small Código: \url{https://github.com/claudialbombin/signlock-jump-counter}\\
+\small Vídeo demo: \url{https://youtu.be/EOtmeX5OfeE}}
+\date{\vspace{-0.9cm}}
+
+\begin{document}
+\maketitle
+\begin{center}\begin{minipage}{0.92\textwidth}\small
+\textbf{Resumen.} Presentamos un sistema de visión por ordenador clásica, sin aprendizaje profundo, que funciona en tiempo real con una webcam. El \emph{bloque de seguridad} desbloquea el sistema cuando el usuario deletrea \textbf{H-O-L-A} con el alfabeto dactilológico de la Lengua de Signos Española (LSE): resta de fondo en YCrCb con filtro de piel, contorno, palma por transformada de distancia, detección geométrica de dedos y un clasificador por reglas, seguido de un estabilizador temporal y un decodificador que memoriza hasta 4 patrones. El \emph{sistema propuesto} es un contador de saltos a la comba: segmenta una zapatilla azul en HSV, la sigue con \emph{mean shift} sobre los píxeles azules en movimiento (MOG2) y un filtro de Kalman, y cuenta un salto en cada máximo local de la altura del pie. En pruebas en directo el desbloqueo se logra en el 75\,\% de los intentos (mediana 4,7\,s) sin ningún desbloqueo indebido, y el contador acierta 47/47 saltos en los vídeos de referencia (46/47 con la selección automática de la zapatilla) y 27/27 en directo sin comba (27 para 26 con comba), a $\approx$30\,FPS.
+\end{minipage}\end{center}\vspace{0.2cm}
+
+% ============================================================
+\section{Introducción}
+El proyecto combina los módulos de las prácticas (calibración, procesamiento de imagen, extracción de características y seguimiento) en una aplicación deportiva protegida por contraseña visual. El alcance es:
+\begin{itemize}
+  \item \textbf{Calibración} offline de la cámara con tablero de ajedrez y corrección de la distorsión en cada frame.
+  \item \textbf{Sistema de seguridad (SignLock).} El ``patrón visual'' son cuatro letras de la LSE dactilológica (H, O, L, A), reconocidas solo con geometría del contorno de la mano. La LSE es una lengua reconocida legalmente en España \cite{ley27}; deletrear con ella es un patrón natural, sin imprimir nada, y obliga a distinguir formas de mano parecidas (H/L, O/mano abierta, A/puño cualquiera).
+  \item \textbf{Sistema propuesto (Jump Counter).} Tras el desbloqueo, una cámara en el suelo sigue la zapatilla derecha, dibuja su \emph{bounding box} y cuenta los saltos durante 30\,s.
+  \item \textbf{Salida de vídeo} en tiempo real con FPS incrustados y grabación opcional.
+\end{itemize}
+Todo el sistema usa OpenCV \cite{opencv} y NumPy, y se lanza con \code{python main.py}. El reparto fue: Claudia, calibración inicial y bloque de seguridad; Teresa, recalibración y bloque del tracker; la integración se hizo entre las dos.
+
+% ============================================================
+\section{Metodología}
+\subsection{Calibración de la cámara}
+Se usa el método de Zhang \cite{zhang} (\code{findChessboardCorners}, \code{cornerSubPix}, \code{calibrateCamera}) con 16 fotos de un tablero de $10\times7$ esquinas interiores a $2560\times1440$, calibrado offline y guardado en \code{camera\_params.npz}. El resultado, con la cámara usada en el sistema final, es:
+{\small\begin{equation*}
+K=\begin{bmatrix}1711{,}7 & 0 & 1283{,}3\\ 0 & 1702{,}2 & 682{,}9\\ 0&0&1\end{bmatrix}\ \text{px},
+\end{equation*}\vspace{-6pt}
+\begin{equation*}
+(k_1,k_2,p_1,p_2,k_3)=(0{,}089;\,-0{,}020;\,-0{,}0035;\,-0{,}0036;\,-0{,}221),
+\end{equation*}}
+con un \textbf{error RMS de reproyección de 1,195\,px}, $\approx$0,6\,px a la resolución de trabajo (una primera calibración con otra cámara dio 1,367\,px). Como el sistema captura a $1280\times720$, las filas de $K$ se escalan por 0,5 (los coeficientes de distorsión no dependen de la resolución). Los mapas de corrección se precalculan una vez con \code{initUndistortRectifyMap} y en cada frame solo se aplica \code{remap} ($\approx$2\,ms), en vez de llamar a \code{undistort} en cada frame. Después se refleja la imagen en espejo.
+
+\subsection{Diagrama de bloques}
+La Fig.~\ref{fig:bloques} resume la arquitectura. Un único hilo de captura (\code{FrameGrabber}) lee la cámara mientras se procesa el frame anterior, y lo comparten los dos bloques. El bloque de seguridad es \emph{bloqueante}: \code{run\_unlock} devuelve \code{True} solo cuando se ha deletreado H-O-L-A, y entonces \code{main.py} llama al tracker. Así el tracker no consume CPU mientras el sistema está bloqueado y los dos bloques no dependen entre sí.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize, >={Stealth[length=4pt]}, x=2.95cm, y=1.3cm,
+  b/.style={draw, rounded corners=2pt, align=center, minimum height=0.9cm, text width=2.3cm, inner sep=2pt, fill=white},
+  c/.style={b, fill=black!8},
+  g/.style={draw, dashed, rounded corners=4pt, inner sep=5pt},
+  d/.style={draw, diamond, aspect=2.4, align=center, inner sep=0pt, fill=white}]
+\node[c] (cam) at (0,0) {\textbf{Cámara}\\1280$\times$720, 30 FPS\\hilo \texttt{FrameGrabber}};
+\node[c] (und) at (1,0) {\textbf{Corrección}\\\texttt{remap} + espejo};
+\node[c] (cal) at (1,-1) {\textbf{Calibración} (offline)\\$K$, distorsión, RMS};
+\node[b] (s1) at (2,0) {Resta de fondo YCrCb + LUT de brillo};
+\node[b] (s2) at (3,0) {AND piel $C_r/C_b$ + morfología};
+\node[b] (s3) at (4,0) {Contorno + palma (transf.\ distancia)};
+\node[b] (s4) at (5,0) {Rasgos: dedos, anchura, agujero, solidez};
+\node[b] (s5) at (5,-1) {Clasificador por reglas H/O/L/A/--};
+\node[b] (s6) at (4,-1) {Estabilizador temporal (0,5 s, 80 \%)};
+\node[b] (s7) at (3,-1) {Decodificador: 4 patrones, reset, timeout};
+\node[d] (ok) at (2,-1) {¿H-O-L-A?};
+\node[b] (t1) at (2,-2.45) {HSV \texttt{inRange} + franja sup.\ + morfología};
+\node[b] (t2) at (3,-2.45) {MOG2: azul AND en movimiento};
+\node[b] (t3) at (4,-2.45) {Selección automática del pie derecho};
+\node[b] (t4) at (5,-2.45) {Back-projection Hue + \texttt{meanShift}};
+\node[b] (t5) at (5,-3.45) {Corrección de pie (+ Kalman, solo visual)};
+\node[b] (t6) at (4,-3.45) {Señal: altura de la suela};
+\node[b] (t7) at (3,-3.45) {Máximos locales $\Rightarrow$ salto};
+\node[b] (t8) at (2,-3.45) {Temporizador 30 s};
+\node[c] (out) at (1,-3.45) {\textbf{Salida de vídeo}\\overlay + FPS, \texttt{VideoWriter}};
+\begin{scope}[on background layer]
+\node[g, fit=(s1)(s5)(ok), label={[font=\scriptsize\bfseries,anchor=south east]north east:Sistema de seguridad (SignLock)}] (G1) {};
+\node[g, fit=(t1)(t5), label={[font=\scriptsize\bfseries,anchor=north east]south east:Sistema propuesto: contador de saltos (tracker)}] (G2) {};
+\end{scope}
+\draw[->] (cam)--(und); \draw[->] (cal)--(und); \draw[->] (und)--(s1);
+\draw[->] (s1)--(s2); \draw[->] (s2)--(s3); \draw[->] (s3)--(s4); \draw[->] (s4)--(s5);
+\draw[->] (s5)--(s6); \draw[->] (s6)--(s7); \draw[->] (s7)--(ok);
+\draw[->] (ok)--node[right,font=\tiny]{sí: desbloqueado}(t1);
+\draw[->] (t1)--(t2); \draw[->] (t2)--(t3); \draw[->] (t3)--(t4); \draw[->] (t4)--(t5);
+\draw[->] (t5)--(t6); \draw[->] (t6)--(t7); \draw[->] (t7)--(t8); \draw[->] (t8)--(out);
+\draw[->, dotted] (G1.south west) ++(0,0.25) -| node[pos=0.75,left,font=\tiny,align=right]{interfaz\\bloqueo} (out.north);
+\end{tikzpicture}
+\caption{Diagrama de bloques. Cámara, calibración y salida de vídeo son comunes. El bloque de seguridad (arriba) bloquea la ejecución hasta reconocer H-O-L-A; un error vacía la secuencia. Entonces arranca el tracker (abajo), que reutiliza el mismo hilo de cámara.}
+\label{fig:bloques}
+\end{figure}
+
+\subsection{Secuencia de transformación de la imagen}
+La Fig.~\ref{fig:secuencia} muestra todas las transformaciones de los dos bloques. En el de seguridad (arriba) se trabaja dentro de un recuadro fijo (ROI) donde el usuario pone la mano: frame $\to$ fondo $\to$ fondo con la exposición corregida $\to$ diferencia YCrCb $\to$ umbral $\to$ cierre y relleno $\to$ rango de piel $\to$ máscara final. En el tracker (abajo): frame $\to$ HSV $\to$ \code{inRange} $\to$ sin franja superior $\to$ apertura y cierre $\to$ MOG2 $\to$ azul AND en movimiento $\to$ \emph{back-projection}, que es la imagen sobre la que trabaja \code{meanShift}. El resultado final de cada bloque aparece en la Fig.~\ref{fig:letras} (contorno, palma y dedos) y en la Fig.~\ref{fig:senal} (señal de altura).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.65\textwidth]{fig/secuencia_O_img_40.png}\\[2pt]
+\includegraphics[width=\textwidth]{fig/segmentacion_tracker.png}
+\caption{Secuencia de transformación. \textbf{Arriba} (seguridad, letra O): (1) ROI del frame; (2) fondo aprendido con el recuadro vacío; (3) fondo con la exposición actual (función de transferencia de brillo); (4) diferencia $0{,}5|\Delta Y|+|\Delta C_r|+|\Delta C_b|$; (5) píxeles con diferencia $>25$; (6) cierre y relleno de huecos; (7) rango de piel $C_r\in[135,180]$, $C_b\in[85,135]$; (8) mano = (6) AND (7). El agujero pulgar-índice de la O se conserva. \textbf{Abajo} (tracker, saltando a la comba; fotograma del vídeo de salida, con sus anotaciones): original, HSV, \code{inRange}$\big((95,30,80),(125,255,255)\big)$, sin el 45\,\% superior (jersey azul), apertura $5{\times}5$ + cierre $9{\times}9$, MOG2, azul AND en movimiento (desaparece el asiento azul de la silla, que está quieto) y \emph{back-projection} del histograma de \emph{Hue}.}
+\label{fig:secuencia}
+\end{figure}
+
+\subsection{Sistema de seguridad: detección de patrones}
+\paragraph{Segmentación de la mano}
+El color de piel por sí solo \cite{chai,kakumanu} falló con nuestro dataset: la madera y la pared con luz cálida tienen el mismo $C_r/C_b$ que la piel. Por eso se aprende un \textbf{fondo} (media de 30 frames con el recuadro vacío) y se combina la resta de fondo con un rango de piel amplio, que quita las sombras y la manga. La webcam ajusta sola la exposición al entrar la mano, así que antes de restar se corrige el fondo con una \textbf{función de transferencia de brillo} por canal \cite{javed}: para cada intervalo de valores del fondo se toma la mediana de esos píxeles en el frame actual y se interpola una LUT. El relleno de huecos se hace \emph{antes} del AND con la piel, para no perder la palma pero sí conservar el agujero de la O (que es pared). La morfología (apertura y cierre \cite{serra}) limpia el resultado.
+
+\paragraph{Contorno y palma}
+Con \code{findContours} (\code{RETR\_CCOMP}) \cite{suzuki} se toma la componente mayor ($>8000$\,px) y sus agujeros. El \textbf{centro de la palma} es el máximo de la transformada de distancia \cite{borgefors} y su valor, el radio $r$ de la palma; es mucho más estable que el centroide, que se desplaza hacia el brazo o los dedos. Todas las medidas se dividen por $r$, así no dependen de la distancia a la cámara.
+
+\paragraph{Rasgos geométricos}
+En vez de contar \emph{convexity defects}, muy sensibles a pequeños entrantes del contorno, se detectan directamente los \textbf{dedos estirados}: una punta es un máximo local de la distancia contorno--palma mayor que $2r$ (se aceptan puntas de 1,7--$2r$ solo si son finas, para el pulgar). De cada dedo se mide el ángulo, la longitud y la \textbf{anchura} a $1r$ de la punta: dos dedos pegados se ven como un único dedo del doble de ancho ($0{,}79$--$0{,}92r$ frente a $0{,}45$--$0{,}60r$). Además: agujero de la O ($\geq 0{,}08\,r^2$ en el lado del pulgar), solidez (área/envolvente convexa) y \code{top\_extent}, hasta dónde llega la silueta por encima de la palma. Las puntas en el borde del ROI se descartan y, si la mano se sale por arriba (\code{cut}), no se decide nada.
+
+\paragraph{Clasificador por reglas}
+Interpretable y sin entrenamiento, coherente con el enfoque clásico. El \emph{pulgar} es el dedo de mayor ángulo si está separado 50--130° de su vecino y es fino. Entonces:
+\begin{itemize}
+  \item \textbf{L}: pulgar + 1 dedo fino.
+  \item \textbf{H}: pulgar + 1 dedo ancho (índice y corazón pegados), o + 2 dedos finos a $<45^\circ$ entre sí.
+  \item \textbf{O}: agujero + $\geq2$ puntas, o sin pulgar con 3 puntas en $\leq38^\circ$ (de frente el círculo no se ve).
+  \item \textbf{A}: ningún dedo, sin agujero, solidez $\geq0{,}75$ y \code{top\_extent} $\leq1{,}55r$ (distingue el puño de una mano abierta con los dedos pegados, $\geq1{,}58r$).
+  \item En cualquier otro caso, \emph{ninguna}: para el decodificador es mejor perder un frame que aceptar una letra equivocada.
+\end{itemize}
+Las reglas se apoyan en la estructura (pulgar sí/no, número y anchura de dedos) y no en ángulos absolutos: cada persona gira la muñeca de forma distinta, y las primeras versiones con ángulos o anchuras absolutas confundían O/H y H/L con la mano de una de nosotras. La Fig.~\ref{fig:letras} muestra el resultado sobre las cuatro letras.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{fig/letras.jpg}
+\caption{Reconocimiento de H, O, L y A (dataset): máscara (verde), palma (círculo de radio $r$) y puntas detectadas (rojo). La A no tiene puntas y se decide por solidez y \code{top\_extent}.}
+\label{fig:letras}
+\end{figure}
+
+\subsection{Sistema de seguridad: extracción de información}
+\paragraph{Estabilizador temporal}
+Máquina de estados \textsc{waiting} $\to$ \textsc{confirming} $\to$ \textsc{confirmed} $\to$ \textsc{waiting\_reset}. Una letra se confirma cuando lleva 0,5\,s siendo la mayoritaria de la ventana con $\geq80\,\%$ de los frames (y $\geq6$ frames). Se emite \emph{una sola vez}: mantener la H diez segundos da una H. Se rearma cuando la letra lleva 0,3\,s sin verse (o aparece otra), así se puede pasar de H a O sin sacar la mano. Los tiempos van en segundos y no en frames para que funcione igual a 15 o a 30\,FPS.
+
+\paragraph{Decodificador de secuencia}
+Memoriza hasta 4 letras confirmadas y las compara con H-O-L-A. Letra correcta: se añade (\code{H-O-\_-\_}); al completar: \textsc{desbloqueado}. Letra equivocada: \textbf{se vacía la memoria} y hay que empezar de nuevo, salvo que sea una H, que inicia un intento nuevo. Si pasan 30\,s sin letra correcta, se olvida la secuencia (\emph{timeout}); \code{r} la resetea a mano. Cada evento se registra en un CSV para medir los resultados.
+
+\paragraph{Interfaz}
+Cartel BLOQUEADO/DESBLOQUEADO, una casilla por letra (las pendientes \emph{no} muestran la letra, porque es una contraseña), barra de confirmación, segundos hasta el \emph{timeout} y avisos (``Secuencia incorrecta'', ``Mete toda la mano en el recuadro'').
+
+\subsection{Sistema propuesto: tracker, ampliaciones y salida de vídeo}
+\paragraph{Objetivo y segmentación}
+Una cámara fija en el suelo sigue la \textbf{zapatilla azul derecha} y cuenta un salto cada vez que el pie sube y vuelve a bajar. Se descartaron unas zapatillas negras porque el negro solo se distingue por un $V$ bajo y se confunde con sombras y muebles, mientras que el azul tiene un tono propio. El rango HSV se ajustó con barras deslizantes sobre 4 vídeos de 2 escenarios: $S_{\min}=30$ porque la zapatilla es azul claro, y el pantalón blanco, la pared y el suelo tienen $S\approx0$. Como el jersey también es azul, se descarta el 45\,\% superior de la imagen.
+
+\paragraph{Movimiento y selección automática}
+La máscara azul aún contiene objetos del fondo (cojines, alfombras, el asiento de una silla). Por eso se combina con la resta de fondo \textbf{MOG2} \cite{zivkovic} (historia 500, umbral 20, con sombras) y solo cuentan los píxeles azules \emph{que se mueven} (\code{bitwise\_and}). La zapatilla se elige sola, porque en directo una persona no puede marcarla con el ratón y estar a la vez en su sitio: tras una cuenta atrás de 10\,s, en la que MOG2 aprende el fondo, se toma la caja de los píxeles azules en movimiento \emph{a la derecha de la mediana} de $x$ (el pie derecho, con la imagen en espejo). La caja usa los percentiles 5 y 95 en vez del mínimo y el máximo, para que unos pocos píxeles de ruido no la estiren, y solo se acepta si es más ancha que alta y su ancho es menor que 1/8 del de la imagen.
+
+\paragraph{Seguimiento}
+Con el histograma de \emph{Hue} de la zapatilla se calcula la \emph{back-projection} \cite{swain}, restringida a la máscara azul en movimiento, y \code{meanShift} \cite{comaniciu,bradski} desplaza la ventana hacia los píxeles que más se parecen a ese color. El \emph{mean shift} solo fallaba en tres casos: en saltos rápidos el zapato salía de la ventana, cuando el pantalón tapaba el pie derecho la ventana saltaba al izquierdo (del mismo color), y se iba a manchas azules del fondo. La máscara de movimiento resuelve el tercero; para los otros dos se añadió una \textbf{corrección de pie}: si la ventana queda casi vacía o a la izquierda de la mediana, se recoloca sobre el pie derecho, centrada en la mediana de $x$ de sus píxeles y con la suela en el percentil 95 de $y$, de modo que se ignora el 5\,\% de píxeles más bajos. Si la suela se ponía en el píxel más bajo, unos pocos reflejos azules del suelo arrastraban la ventana hacia abajo y daban saltos falsos (29 contados en una prueba de 27; con el percentil, 27). Si el zapato no se ve (menos de 100 píxeles), la ventana se queda en su última posición. Un \textbf{filtro de Kalman} \cite{kalman} de velocidad constante (estado $[x,y,v_x,v_y]$) estima además la posición del pie, que se dibuja como referencia (punto azul); el conteo usa la ventana de \emph{mean shift}.
+
+\paragraph{Conteo de saltos}
+La señal es la altura de la suela (borde inferior de la ventana) en cada frame. Contar cada vez que el pie bajaba de un umbral fijo, con histéresis, daba 14 de 26 saltos en el vídeo rápido: entre dos saltos seguidos el pie no llega a bajar del umbral, y además el suelo cambia de altura en la imagen si la persona se acerca a la cámara. Por eso se cuenta cada \textbf{máximo local} de la señal \cite{palshikar}. Un frame es un salto si (1) su altura es la mayor en $\pm0{,}25$\,s, porque nadie salta más de 3--4 veces por segundo, y (2) el pie sube y baja más de $H_{\min}$ respecto al mínimo anterior y al posterior, cada uno a menos de 0,6\,s, porque un salto de comba dura menos de medio segundo en el aire. $H_{\min}$ se mide en \emph{alturas de zapato} ($0{,}8\times$ el alto de la caja) y no en píxeles, porque la zapatilla mide 33 o 54\,px según la distancia a la cámara; con $1{,}2$ se perdían saltos bajos y con $0{,}6$ se contaban rebotes. En directo cada frame se decide con 0,6\,s de retraso, el tiempo necesario para ver bajar el pie.
+
+\paragraph{Ampliaciones y salida de vídeo}
+Además de lo pedido se añadió: \emph{(i)} la selección automática de la zapatilla con cuenta atrás; \emph{(ii)} un temporizador de 30\,s que para el conteo solo y muestra ``FIN -- SALTOS: $N$'' (antes, al ir hacia el ordenador a pulsar \code{q}, se contaban 2--3 saltos de más); \emph{(iii)} un registro de eventos y un modo de pruebas (\code{-{}-trials}) para medir el desbloqueo; y \emph{(iv)} herramientas para grabar vídeos, crear el dataset y ajustar el rango HSV. En cada frame se dibujan la caja, el contador, los FPS y el tiempo restante (Fig.~\ref{fig:frame}), y con \code{-{}-save} el resultado se graba con \code{VideoWriter} (mp4v).
+
+% ============================================================
+\section{Resultados}
+\paragraph{Clasificador de letras (dataset)}
+Imágenes con fondo propio, de las dos autoras (Tabla~\ref{tab:conf}). No hay ninguna letra equivocada entre H, O y L; las dos H fallidas tienen los dedos fuera del recuadro y dan \emph{ninguna}, que es el fallo seguro. Los 42 gestos que no son letras (mano abierta, V, tres dedos, saludo) no dan ninguna letra; antes de añadir las reglas de separación de puntas y \code{top\_extent}, 9 de 25 daban O o H. Las A de Teresa, con el brazo entrando de lado y marcos dorados dentro del recuadro, quedan casi todas como mano cortada (10/12 \emph{ninguna}, 2 errores).
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Matriz de confusión del clasificador (filas: real).}
+\label{tab:conf}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Real \textbackslash\ Predicha & H & O & L & A & ninguna\\
+\midrule
+H (28) & \textbf{26} & 0 & 0 & 0 & 2\\
+O (20) & 0 & \textbf{20} & 0 & 0 & 0\\
+L (24) & 0 & 0 & \textbf{24} & 0 & 0\\
+A, brazo desde abajo (20) & 0 & 0 & 0 & \textbf{20} & 0\\
+No letra (42) & 0 & 0 & 0 & 0 & \textbf{42}\\
+\midrule
+A, brazo de lado (12) & 1 & 1 & 0 & 0 & 10\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Desbloqueo en directo}
+Sesión con luz natural registrada con \code{-{}-trials -{}-log}: \textbf{12 intentos, 9 desbloqueos (75\,\%)}, tiempo medio desde la H hasta el desbloqueo de 5,3\,s (mediana 4,7\,s) y ningún \emph{timeout}. Los 3 intentos fallidos son falsos resets por leer una A durante la transición (L$\to$A dos veces, O$\to$A una): al cerrar la mano para pasar a la A, el puño se confirma un instante antes. En una sesión haciendo gestos sin conocer el código hubo \textbf{0 desbloqueos}. Ninguna secuencia incorrecta llegó a desbloquear.
+
+\paragraph{Contador de saltos}
+Vídeos de referencia (15\,s, 30\,FPS, $1280\times720$) contados a mano y con la zapatilla elegida a mano (Tabla~\ref{tab:saltos}); la Fig.~\ref{fig:senal} muestra la señal de \code{normal\_01}. Con la selección automática (probada con 1\,s de espera, porque los vídeos solo duran 15\,s) se obtiene 18/18, 26/26 y 2/3: en \code{pausa\_01} el primer salto llega antes de que acabe la espera. Con comba, en la prueba de la Tabla~\ref{tab:saltos} cada vuelta contó una vez (los rebotes, de 20--30\,px, quedaron por debajo del umbral); si la caja inicial sale pequeña, los rebotes también se cuentan. El peor caso es empezar ya saltando: la caja se coge en el aire ($118\times35$) y se pierden $\sim$20 saltos; con la caja bien cogida, el mismo vídeo da 52.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Saltos reales y contados.}
+\label{tab:saltos}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrl@{}}
+\toprule
+Prueba & Tipo & Real & Cont. & Nota\\
+\midrule
+\code{lento\_01} & juntos, lento & 18 & \textbf{18} & 18/447 frames sin ver\\
+\code{normal\_01} & juntos, rápido & 26 & \textbf{26} & umbral fijo: 14\\
+\code{pausa\_01} & con pausas & 3 & \textbf{3} & auto: 2\\
+\midrule
+Directo & sin comba & 27 & \textbf{27} & antes 29\\
+Directo & comba, 30\,s & 26 & 27 & +1 al colocarse\\
+Directo & comba, ya saltando & $\sim$54 & 34 & caja en el aire\\
+Demo (vídeo) & comba + rebotes, 30\,s & 58 & 56 & todos los de comba\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.7\textwidth]{fig/saltos_normal_01.png}
+\caption{Altura del zapato en \code{normal\_01} (azul) y los 26 saltos contados (verde): cada salto es un máximo local que sube y baja más de $H_{\min}$. El primer pico es antes del primer salto (la caja aún no estaba cogida).}
+\label{fig:senal}
+\end{figure}
+% Frame 500 de results/output_videos/directo_saltos_comba.mp4
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.55\textwidth]{fig/frame_tracker.png}
+\caption{Salida de vídeo del tracker en directo, con comba: \emph{bounding box} de la zapatilla derecha (verde), predicción del filtro de Kalman (punto azul), contador de saltos, FPS y tiempo restante.}
+\label{fig:frame}
+\end{figure}
+
+
+\paragraph{Tiempo real}
+Ambos bloques van a $\approx${30\,FPS}, el límite de la webcam: en las 8 grabaciones del tracker en directo, la mediana de los FPS incrustados en el vídeo está entre 29,8 y 30,2. El procesado del desbloqueo cuesta 14--17\,ms/frame (de ellos 13\,ms la segmentación y 1,4\,ms la interfaz) y el del tracker $\approx$11\,ms/frame ($\approx$90\,FPS sin pantalla). La captura en un hilo aparte y la LUT de brillo vectorizada (12\,ms$\to$<1\,ms) subieron el desbloqueo de $\approx$5 a 30\,FPS.
+
+% ============================================================
+\FloatBarrier   % Figs. 4 y 5 antes de las limitaciones, para no partir el párrafo
+\section{Limitaciones y futuros desarrollos}
+\paragraph{Limitaciones}
+\emph{Seguridad:} requiere cámara quieta y fondo liso tras el recuadro (con un corcho del color de la piel se pierden dedos); solo mano derecha; los márgenes entre clases son estrechos (\code{top\_extent} 1,51 frente a 1,58) y están medidos con dos personas; la transición L$\to$A puede leer la A antes de tiempo.\\
+\emph{Tracker:} cuenta solo el pie derecho (en saltos alternos, la mitad); si el usuario ya salta al acabar la cuenta atrás, la caja sale grande y se pierden saltos, y como el umbral depende de esa caja, una caja pequeña cuenta rebotes; en pausas largas MOG2 absorbe a la persona y la exposición automática genera movimiento falso; los pies deben quedar en la mitad inferior de la imagen (se descarta el 45\,\% superior) y cualquier otro objeto azul que se mueva entra en la máscara; cada salto se confirma 0,6\,s después de su cima.
+
+\paragraph{Futuros desarrollos}
+\begin{itemize}
+  \item Aceptar las dos manos (espejando la imagen), más letras y códigos configurables, y umbrales de piel adaptativos.
+  \item Exigir un mínimo de frames de ``ninguna'' antes de la A, o usar la dinámica de la mano, para evitar los falsos resets L$\to$A.
+  \item Seguir los dos pies, cada uno con su ventana, y fusionar aterrizajes con menos de 0,2\,s de diferencia.
+  \item Detectar la comba para contar vueltas y no rebotes; medir la altura de la zapatilla durante los primeros segundos para no depender de la caja inicial; fijar la exposición de la cámara; usar la predicción de Kalman cuando el zapato no se ve.
+  \item Elegir el color de la zapatilla al empezar con la herramienta HSV.
+\end{itemize}
+
+\paragraph{Uso de asistentes de IA}
+Se ha usado Claude (Anthropic) para planificar y repartir los pasos del proyecto, revisar errores del código y dar formato a este informe a partir de nuestras notas. Las decisiones de diseño, el código (basado en las prácticas de la asignatura), las pruebas con la cámara, el dataset y los conteos reales de saltos son de las autoras.
+
+\footnotesize
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
+\bibitem{ley27} Ley 27/2007, de 23 de octubre, por la que se reconocen las lenguas de signos españolas. BOE núm.\ 255, 2007.
+\bibitem{opencv} G.~Bradski, ``The OpenCV Library'', \emph{Dr.\ Dobb's Journal of Software Tools}, 2000.
+\bibitem{zhang} Z.~Zhang, ``A flexible new technique for camera calibration'', \emph{IEEE TPAMI}, 22(11):1330--1334, 2000.
+\bibitem{chai} D.~Chai, K.~N.~Ngan, ``Face segmentation using skin-color map in videophone applications'', \emph{IEEE TCSVT}, 9(4):551--564, 1999.
+\bibitem{kakumanu} P.~Kakumanu, S.~Makrogiannis, N.~Bourbakis, ``A survey of skin-color modeling and detection methods'', \emph{Pattern Recognition}, 40(3):1106--1122, 2007.
+\bibitem{javed} O.~Javed, K.~Shafique, M.~Shah, ``Appearance modeling for tracking in multiple non-overlapping cameras'', \emph{CVPR}, 2005.
+\bibitem{serra} J.~Serra, \emph{Image Analysis and Mathematical Morphology}, Academic Press, 1982.
+\bibitem{suzuki} S.~Suzuki, K.~Abe, ``Topological structural analysis of digitized binary images by border following'', \emph{CVGIP}, 30(1):32--46, 1985.
+\bibitem{borgefors} G.~Borgefors, ``Distance transformations in digital images'', \emph{CVGIP}, 34(3):344--371, 1986.
+\bibitem{zivkovic} Z.~Zivkovic, ``Improved adaptive Gaussian mixture model for background subtraction'', \emph{ICPR}, 2004.
+\bibitem{swain} M.~J.~Swain, D.~H.~Ballard, ``Color indexing'', \emph{IJCV}, 7(1):11--32, 1991.
+\bibitem{comaniciu} D.~Comaniciu, P.~Meer, ``Mean shift: a robust approach toward feature space analysis'', \emph{IEEE TPAMI}, 24(5):603--619, 2002.
+\bibitem{bradski} G.~R.~Bradski, ``Computer vision face tracking for use in a perceptual user interface'', \emph{Intel Technology Journal}, Q2, 1998.
+\bibitem{kalman} R.~E.~Kalman, ``A new approach to linear filtering and prediction problems'', \emph{J.\ Basic Engineering}, 82(1):35--45, 1960.
+\bibitem{palshikar} G.~Palshikar, ``Simple algorithms for peak detection in time-series'', \emph{Proc.\ 1st Int.\ Conf.\ Advanced Data Analysis, Business Analytics and Intelligence}, 2009.
+\end{thebibliography}
+\end{document}

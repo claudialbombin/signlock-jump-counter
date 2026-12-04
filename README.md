@@ -2,6 +2,8 @@
 
 Final project for *Visión por Ordenador I* (iMAT, ICAI 2026/27).
 
+Demo video: https://youtu.be/EOtmeX5OfeE · Report: [`informe/informe.pdf`](informe/informe.pdf)
+
 The system has two blocks:
 
 1. **Security block (SignLock)** – the user unlocks the system by fingerspelling
@@ -21,7 +23,9 @@ The system has two blocks:
 | `calibration/` | Exported camera parameters (`camera_params.npz`) |
 | `lse_auth/` | Sign language authentication package (security block) |
 | `pasos/lse/` | Work plan for the security block (one markdown file per step) + LSE reference images and dataset |
+| `jump_tracker/` | Jump counter package (blue shoe tracker + jump counting) |
 | `pasos/tracker/` | Work plan for the jump-counter tracker block (one markdown file per step) |
+| `informe/` | Final report (LaTeX + PDF) |
 
 ## Setup
 
@@ -50,4 +54,8 @@ python -m lse_auth.capture_dataset --summary  # images per class + contact sheet
 python -m lse_auth.segmentation_preview       # live hand segmentation (f = background)
 python -m lse_auth.segmentation_preview --dataset  # segment every image with a background
 python -m pytest tests                        # unit tests of the security block
+python -m jump_tracker.jump_counter --auto --save   # jump counter alone (live, saves the video)
+python -m jump_tracker.jump_counter --video clip.mp4 --mask  # blue shoe mask of a clip
 ```
+
+Jump counter: keep your feet in the lower half of the image and stand still during the 10 s countdown, then jump.
