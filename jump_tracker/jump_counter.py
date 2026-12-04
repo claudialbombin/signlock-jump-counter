@@ -72,19 +72,24 @@ def preview_mask(videopath=None) -> None:
 
 def save_segmentation_figure(videopath: str, frame_index: int) -> None:
     """
-    Saves the sequence of transformations of segment_blue() for one frame
-    (figure for the report). The steps are the same as in segment_blue(),
-    repeated here to keep each intermediate image.
+    Saves the sequence of transformations of the tracker for one frame
+    (figure for the report): the steps of segment_blue(), then MOG2, the
+    blue pixels that move and the back projection that mean shift uses.
+    The steps are repeated here to keep each intermediate image.
     Args:
         videopath (str): Path to the video file.
         frame_index (int): Frame to use (one where the shoes are clearly visible).
     """
+    # MOG2 needs the previous frames to learn the background, so the video
+    # is read from the start until frame_index (same parameters as track_shoe)
+    mog2 = cv2.createBackgroundSubtractorMOG2(500, 20, True)
     cap = cv2.VideoCapture(videopath)
-    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
-    ret, frame = cap.read()
+    for i in range(frame_index + 1):
+        ret, frame = cap.read()
+        if not ret:
+            raise RuntimeError(f"Error: the video has no frame {frame_index}")
+        motion = mog2.apply(frame)
     cap.release()
-    if not ret:
-        raise RuntimeError(f"Error: the video has no frame {frame_index}")
 
     # Same steps as segment_blue()
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -94,12 +99,22 @@ def save_segmentation_figure(videopath: str, frame_index: int) -> None:
     mask_open = cv2.morphologyEx(mask_band, cv2.MORPH_OPEN, OPEN_KERNEL)
     mask_final = cv2.morphologyEx(mask_open, cv2.MORPH_CLOSE, CLOSE_KERNEL)
 
-    # One row with the 5 steps (matplotlib shows RGB, OpenCV stores BGR)
-    images = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), hsv, mask_range, mask_band, mask_final]
+    # Same steps as the loop of track_shoe(): blue AND moving, then back projection
+    shoes = cv2.bitwise_and(mask_final, mask_final, mask=motion)
+    # Hue histogram of the blue pixels (in track_shoe, only those of the selected box)
+    crop_hist = cv2.calcHist([hsv], [0], mask_final, [180], [0, 180])
+    cv2.normalize(crop_hist, crop_hist, 0, 255, cv2.NORM_MINMAX)
+    img_bproject = cv2.calcBackProject([hsv], [0], crop_hist, [0, 180], 1)
+    img_bproject = cv2.bitwise_and(img_bproject, img_bproject, mask=shoes)
+
+    # Two rows with the 8 steps (matplotlib shows RGB, OpenCV stores BGR)
+    images = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), hsv, mask_range, mask_band,
+              mask_final, motion, shoes, img_bproject]
     titles = ["Original", "HSV", f"inRange {config.HSV_LOWER}-{config.HSV_UPPER}",
-              f"Sin franja superior ({int(config.SEARCH_TOP * 100)} %)", "Apertura + cierre"]
-    fig, axs = plt.subplots(1, 5, figsize=(20, 3.5))
-    for ax, image, title in zip(axs, images, titles):
+              f"Sin franja superior ({int(config.SEARCH_TOP * 100)} %)", "Apertura + cierre",
+              "MOG2 (movimiento)", "Azul AND movimiento", "Back-projection (Hue)"]
+    fig, axs = plt.subplots(2, 4, figsize=(16, 5.5))
+    for ax, image, title in zip(axs.flatten(), images, titles):
         ax.imshow(image, cmap="gray")
         ax.set_title(title, fontsize=10)
         ax.axis("off")
